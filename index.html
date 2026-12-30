@@ -85,7 +85,7 @@ let orb,things=[],hunters=[],drag=null,moved=false,won=false,record=false,qualit
 let frameTime=0,frameCount=0,slowFrames=0,stable=0,homeTime=0,endTime=0;
 const sparks=Array.from({length:72},()=>({})),floats=Array.from({length:10},()=>({})),trail=Array.from({length:16},()=>({}));
 let sparkCount=0,floatCount=0,trailCount=0,trailHead=0;
-const scoreKey='ten-to-flip.best.2', cycleKey='ten-to-flip.cycle.2';
+const scoreKey='ten-to-flip.best.4', cycleKey='ten-to-flip.cycle.4';
 try {
   best=clamp(parseInt(localStorage.getItem(scoreKey),10)||0,0,99999999);
   furthest=clamp(parseInt(localStorage.getItem(cycleKey),10)||0,0,TOTAL);
