@@ -21,7 +21,7 @@ canvas{display:block;outline:none;box-shadow:0 0 70px #05042088}
 'use strict';
 (() => {
 const canvas=document.getElementById('game'), screen=canvas.getContext('2d',{alpha:false});
-const W=720, CYCLE=10000, TOTAL=8, LIFE=4, TOP=354, R=28, TAU=Math.PI*2;
+const W=720, CYCLE=10000, TOTAL=8, LIFE=5, TOP=354, R=28, TAU=Math.PI*2;
 // All gameplay timers use active milliseconds, including grace and cooldowns.
 const SWEEP=700, SNAP=250, AIM=1500, LOCK_RANGE=235, PULSE=320;
 const SNAP_BONUS=200, CATCH_BONUS=600;
@@ -1267,7 +1267,7 @@ function drawClock(age){
     box(px,y-14,39,28,8,lit?'#ad8bff':miss?'#35234e':'#383366',current?white:lit?'#e2d8ff':'#655a99',current?4:1.5);
     at(px+19.5,y);
     if(lit)shape('M-7 0 L-2 5 L8 -5',null,ink,4);
-    else if(miss)shape('M-5 -5 L5 5 M5 -5 L-5 5',null,'#ff9fb3',3);
+    else if(miss)shape('M-8 0 L8 0',null,'#8f86c9',4);
     else if(current)circle(0,0,4,white);
     end();
   }
