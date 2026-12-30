@@ -16,7 +16,7 @@ canvas{display:block;outline:none;box-shadow:0 0 70px #05042088}
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="TEN TO FLIP. Drag anywhere to steer. Collect the safe shape and dodge the other. Avoid solid red links and cut mint dashes. Collect to grow, then bank mass. Spikes always hurt. Lift near danger as the ten-second timer hits zero to catch it. Roles swap as the wave passes. Survive eight cycles."></canvas>
+<canvas id="game" aria-label="TEN TO FLIP. Drag to steer. Lift to stop moving. Time keeps running. Tap pause for rules. Collect the safe shape and dodge the other. Avoid solid red links and cut mint dashes. Collect to grow, then bank mass. Spikes always hurt. Hold, then lift near a marked target at zero to catch it. Roles swap as the wave passes. Survive eight cycles."></canvas>
 <script>
 'use strict';
 (() => {
@@ -564,9 +564,9 @@ function homeArt(cy){
   sparkle(-180,111,11);sparkle(168,-145,11,gold);
   sparkle(-290,-142,13);sparkle(117,52,13);end();
   const y=836+extra*.58;
-  token(0,94,y,25);text('COLLECT',218,y+2,32,mint,6,174);
+  token(0,94,y,25);text('SAFE RING',218,y+2,29,mint,6,180);
   at(360,y);shape('M-18 -8 H18 L8 -17 M18 8 H-18 L-8 17',null,white,5);end();
-  token(1,435,y,24);crossBadge(455,y-17,11);text('DODGE',561,y+2,32,white,6,158);
+  token(1,435,y,24);crossBadge(455,y-17,11);text('DODGE GEM',570,y+2,29,white,6,194);
   const row=898+extra*.67;
   box(49,row-28,622,57,23,'#110d42ac','#7563cc',2);
   wire(75,row,153,row,red,11);wire(75,row,153,row,'#ffb2b0',3);crossBadge(114,row,15);
@@ -576,12 +576,13 @@ function homeArt(cy){
   c.setLineDash([10,9]);wire(459,row,550,row,cutColor,6);c.setLineDash([]);
   shears(503,row,.76);text('CUT',606,row+1,28,cutColor);
   const tip=973+extra*.77;
-  text('Drag to collect. Lift near × at 0 to bank!',360,tip,30,gold,5,625);
+  text('Drag to move. Lift to stop. Time runs on.',360,tip-16,28,white,5,636);
+  text('Hold, then lift near × at 0 to bank mass.',360,tip+21,29,gold,5,625);
   button('PLAY',playY());
   const bottom=1227+extra*.96;
-  text('SURVIVE  8  CYCLES',360,bottom,26,'#d2cfff');
+  text('SURVIVE 8 CYCLES   ·   PAUSE FOR RULES',360,bottom,25,'#d2cfff',0,546);
   for(const side of [-1,1]){
-    at(360,bottom,0,side,1);shape('M154 0 H223',null,'#6961b7',3);sparkle(246,0,9,gold);end();
+    at(360,bottom,0,side,1);sparkle(300,0,9,gold);end();
   }
 }
 function home(now){
@@ -628,7 +629,7 @@ function resultArt(cy){
     text(l,120,ly,26,'#cfccfa',0,220,'left');
     text(r,600,ly,29,col,0,256,'right');
   };
-  line('CYCLE',(cycle+1)+' / 8    '+stages[cycle].name,0,sky);
+  line('CYCLE',(cycle+1)+' / 8    YOU: '+stages[cycle].name,0,sky);
   line('BEST CYCLE',furthest+' / 8'+(furthest>previousCycle?'   NEW!':''),1,gold);
   line('COLLECTED',taken+' / '+offered+'   '+rate+'%',2,mint);
   line('TOP COMBO',maxCombo+'   ×'+factor(maxCombo),3);
@@ -657,9 +658,9 @@ function heart(x,y,full){
 function buildHud(){
   const k=cycle%2,col=hues[k];
   const panel=surface(W,TOP-8);
-  text('MASS',25,34,21,gold,0,71,'left');
-  for(let i=0;i<LIFE;i++)heart(286+i*49,35,hp>i);
-  text((cycle+1)+'/8  ·  '+stages[cycle].name,360,83,27,white,0,239);
+  text('MASS',30,87,22,gold,0,70,'left');
+  for(let i=0;i<LIFE;i++)heart(285+i*51,37,hp>i);
+  text((cycle+1)+'/8   YOU: '+stages[cycle].name,387,84,25,white,0,248);
   control(561,'sound');control(654,'pause');
   circle(360,190,81,ink,'#433e7d',9);
   circle(360,190,70,'#171245','#2e2c70',3);
@@ -673,7 +674,7 @@ function buildHud(){
       token(hue,x-64,187,29);
       if(danger)crossBadge(x-42,165);
       text(split?(i?'BELOW':'ABOVE'):i?'DANGER':'SAFE',x+32,171,29,danger?white:rim,0,124);
-      text(split?'SAFE':names[hue],x+32,207,24,'#dedbff',0,117);
+      text(split?'SAFE '+names[hue]:names[hue],x+32,207,split?21:24,'#dedbff',0,117);
     }
   }
   if(cycle&&t-cycle*CYCLE<SWEEP){
@@ -1232,7 +1233,8 @@ function expire(list,n,lifetime){
 function advance(now,raf=false){
   const delta=now-last;
   if(delta<=0)return;
-  if(delta>1000){freeze();return}
+  // Ignore a stalled frame without turning a lift into a pause.
+  if(delta>1000){last=perfLast=now;origin=now-t;return}
   if(raf){adapt(now-perfLast);perfLast=now}
   last=now;
   const next=Math.min(now-origin,TOTAL*CYCLE),ratio=Math.min(1,100/delta);
@@ -1286,14 +1288,14 @@ function hud(){
   const ready=open&&intentionalDrag();
   const beat=warn&&!reduced?Math.max(0,1-t%1000/410):0;
   c.drawImage(wave?splitHud:header,0,0,W,TOP-8);
-  text(String(score).padStart(5,'0'),28,79,45,white,0,198,'left');
+  text(String(score).padStart(5,'0'),28,36,44,white,0,200,'left');
   const active=combo>0;
   const bank=t-bankTime<1000,loss=t-hit<620,pop=t-massTime<200;
   const shade=loss?pink:bank?mint:gold;
-  text(String(mass),121,34,28,shade,0,44);
-  box(153,13,93,40,14,bank||pop||loss?shade:'#393175');
-  text('×'+mult().toFixed(1),199,34,27,bank||pop||loss?ink:shade,0,85);
-  if(active)box(29,108,176*clamp((chainEnd-t)/CHAIN,0,1)+.1,5,2,gold);
+  text(String(mass),126,87,27,shade,0,44);
+  box(155,69,82,36,12,bank||pop||loss?shade:'#393175');
+  text('×'+mult().toFixed(1),196,87,25,bank||pop||loss?ink:shade,0,75);
+  if(active)box(29,116,176*clamp((chainEnd-t)/CHAIN,0,1)+.1,5,2,gold);
   if(beat)circle(360,190,69,'#ffac2825');
   const tint=warn?gold:white;
   if(open){
@@ -1327,8 +1329,8 @@ function hud(){
   else if(missedCut&&age<2550&&age>=1480){msg='UNCUT  ×'+missedCut+'   ·   LINK EXPIRED';accent='#ff9aab'}
   else if(t-cutTime<820){msg='CUT!  +'+CUT;accent=cutColor}
   else if(cycle===0&&age<2900){msg='AVOID RED ×   ·   CUT DASHES AFTER FLIP';accent='#ff90a4'}
-  else if(cycle===0&&age<5650){msg='1 SAFE EACH SECOND  ·  LIGHT 5 FOR +900';accent='#d5bdff'}
-  else if(cycle===0&&age<8500){msg='GROW FOR POINTS  ·  CATCH TO BANK'}
+  else if(cycle===0&&age<5650){msg='1 SAFE PER SECOND = 1 BEAT  ·  5 FOR +900';accent='#d5bdff'}
+  else if(cycle===0&&age<8500){msg='MASS BOOSTS POINTS  ·  CATCH TO BANK'}
   else if(cycle===1&&age<4500){msg='CROSS THE MINT DASHES TO CUT';accent=cutColor}
   else if(cycle===2&&age<3200){msg='SPIKES ALWAYS HURT';accent='#ffbe71'}
   if(!msg){
@@ -1630,24 +1632,36 @@ function arena(){
   hud();
 }
 function paused(){
-  c.fillStyle='#0b092be8';c.fillRect(0,0,W,H);
+  c.fillStyle='#0b092bf5';c.fillRect(0,0,W,H);
   const y=H/2;
   control(561,'sound');
-  text('PAUSED',360,y-161,85,white,12);
-  text('CYCLE '+(cycle+1)+' / 8    ·    '+stages[cycle].name,360,y-65,29,sky);
+  text('PAUSED',360,y-450,76,white,10);
+  text('CYCLE '+(cycle+1)+' / 8    ·    YOU: '+stages[cycle].name,360,y-366,29,sky);
   if(sweeping()){
-    text('SAFE ABOVE   '+names[cycle%2],360,y+5,29,hues[cycle%2]);
-    text('SAFE BELOW   '+names[1-cycle%2],360,y+47,29,hues[1-cycle%2]);
+    text('ABOVE   ·   SAFE '+names[cycle%2],360,y-310,28,hues[cycle%2]);
+    text('BELOW   ·   SAFE '+names[1-cycle%2],360,y-270,28,hues[1-cycle%2]);
   }else{
-    token(cycle%2,240,y+28,27);
-    text(names[cycle%2]+' SAFE',402,y+30,35,hues[cycle%2]);
+    token(cycle%2,235,y-295,26);
+    text('SAFE '+names[cycle%2],406,y-293,35,hues[cycle%2]);
   }
-  if(cycle>=2){spike(183,y+101,22);text('SPIKES ALWAYS HURT',400,y+104,28,'#ffbd67')}
-  text('Avoid solid ×  ·  Cross mint dashes',360,y+162,29,cutColor,0,624);
-  text('Lift near × at 0 to bank mass',360,y+211,29,gold);
-  text('1 SAFE per second  ·  Light 5 for +900',360,y+260,28,'#d5bdff',0,630);
-  text('Missed beats stay empty. No HP cost.',360,y+301,24,'#ccc6f6');
-  text('Tap to resume',360,y+387,42,gold);
+  box(28,y-225,664,480,32,'#191542','#524897',3);
+  text('Drag to move. Lift to stop. Time runs on.',360,y-183,27,white,0,607);
+  text('Dodge red links and spikes. SAFE swaps every 10s.',360,y-138,25,'#ffafbd',0,615);
+  const rules=[
+    ['MASS','Grow to score more and get hit more easily.',gold],
+    ['BEATS','Collect SAFE to light 1 slot per second.',sky],
+    ['5-BEAT','Light 5 slots in one cycle for +900.','#cdb7ff'],
+    ['CUT','Cross a mint dashed link for +1,250.',cutColor],
+    ['SNAP','Drag and lift at a flip (±0.25s) for +200.',sky],
+    ['CATCH','Snap near a marked target to bank mass.',mint],
+    ['BANKED','Total mass cashed in at 300 points each.',gold]
+  ];
+  rules.forEach(([key,desc,color],i)=>{
+    const row=y-78+i*47;
+    text(key,53,row,25,color,0,116,'left');
+    text(desc,187,row,25,white,0,480,'left');
+  });
+  text('Tap to resume',360,y+337,42,gold);
   text('A   ·   40%   /   3 cuts   /   3 catches   /   16 banked   /   3 goals',360,y+480,23,'#c2baff',0,661);
   text('S   ·   55%   /   6 cuts   /   5 catches   /   35 banked   /   6 goals',360,y+518,23,'#c2baff',0,661);
 }
@@ -1679,10 +1693,10 @@ function coords(e){
   const rect=canvas.getBoundingClientRect();
   return {x:(e.clientX-rect.left)*W/rect.width,y:(e.clientY-rect.top)*H/rect.height};
 }
-function release(stop=true){
+function release(){
   if(!drag)return;
   const id=drag.id;drag=null;
-  if(stop&&orb){orb.tx=orb.x;orb.ty=orb.y}
+  if(orb){orb.tx=orb.x;orb.ty=orb.y}
   try{if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id)}catch{}
 }
 canvas.addEventListener('pointerdown',e=>{
@@ -1724,7 +1738,7 @@ window.addEventListener('pointerup',e=>{
     advance(performance.now());
     if(state==='play'&&drag){
       trySnap();
-      release(false);
+      release();
     }
   }
   // Some mobile engines only grant audio activation on touch end.
@@ -1736,7 +1750,7 @@ for(const type of ['contextmenu','dragstart','selectstart','touchmove','gestures
   document.addEventListener(type,e=>{
     if(!e.target.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))e.preventDefault();
   },{passive:false});
-window.addEventListener('blur',pause);
+window.addEventListener('blur',()=>{if(document.hidden)pause();else release()});
 window.addEventListener('pagehide',pause);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
 window.addEventListener('resize',resize);
