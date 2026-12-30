@@ -50,7 +50,7 @@ const sparkLimit=[12,36,72], trailLimit=[4,9,16], labelLimit=[4,7,10], CHAIN=235
 let c=screen,H=1280,extra=0,nativeScale=1,scale=1,backdrop,board,skyline,tiles=[],faces=[],heroTiles=[],hunterTile,header,splitHud,beam,digits=[];
 let state='home',dirty=true,muted=false,best=0,furthest=0,previousBest=0,previousCycle=0;
 let score=0,combo=0,maxCombo=0,grazes=0,chainEnd=0,hp=LIFE,cycle=0,t=0,last=0,origin=0;
-let shield=0,hit=-1e4,warning=0,catchTime=-1e4,grazeTime=-1e4;
+let shieldStart=0,shield=0,hit=-1e4,warning=0,catchTime=-1e4,grazeTime=-1e4;
 let snaps=0,catches=0,snapped=0,locked=null,pulse=null,prize=null,recent=null;
 let notice='',noticeEnd=0,noticeColor=gold,arranged=false,cornerId=-1,cornerSince=0;
 const CAP=10, BANK=300, CUT=1250, HUNTER_GAP=270;
@@ -199,12 +199,17 @@ function token(k,x,y,r,angle=0){
   }
   end();
 }
-function point(mood){
-  circle(0,5,103,'#0972d1',ink,10);
-  circle(0,0,100,grad(-100,200,'#fcffff','#c5ffff','#54eaff','#32acff'),ink,7);
-  circle(0,-6,89,grad(-95,175,'#fffef9','#fffef9','#aafaff'));
+// Each evolution has a fixed SAFE parity. Bake its palette into both expressions.
+const orbPaint=[
+  {base:mint,light:'#91ffe1',mid:'#30f7bb',edge:'#00bb92',deep:'#006578'},
+  {base:pink,light:'#ffbadb',mid:'#ff69a5',edge:'#ee287a',deep:'#942361'}
+];
+function point(mood,p){
+  circle(0,5,103,p.deep,ink,10);
+  circle(0,0,100,grad(-100,200,'#fcffff',p.light,p.base,p.edge),ink,7);
+  circle(0,-6,89,grad(-95,175,white,p.light,p.mid));
   shape('M-80 -24 Q-64 -75 -14 -82',null,'#ffffff',11);
-  shape('M-66 55 Q-13 111 60 61',null,'#7fffff',8);
+  shape('M-66 55 Q-13 111 60 61',null,p.base,8);
   expression(mood);
 }
 function expression(mood,y=0,s=1){
@@ -301,68 +306,69 @@ function poly(points,fill,line,w=5){
   for(let i=1;i<points.length;i++)c.lineTo(...points[i]);
   c.closePath();strokeFill(fill,line,w);
 }
-function crystal(mood,turn){
+function crystal(mood,turn,p){
   const peak=[0,-125],base=[0,121],cn=[turn*10,-61],bottom=[turn*10,56];
   const l=[-93,-14],r=[93,-14],a=[-53+turn*14,-17],b=[53+turn*14,-17];
-  poly([peak,r,base,l],'#008ddd',ink,18);
-  poly([l,peak,cn,a],grad(-115,100,'#effeff','#71ddff'),'#abffff');
-  poly([cn,peak,r,b],'#008bff','#b1f8ff');
-  poly([l,a,bottom,base],grad(-20,135,'#53ceff','#534cff'),'#99feff');
-  poly([b,r,base,bottom],grad(-25,157,'#08efff','#1663ce'),'#bcffff');
-  poly([a,cn,b,bottom],grad(-60,121,'#fff','#eaffff','#73f9ff'),white,6);
+  poly([peak,r,base,l],p.deep,ink,18);
+  poly([l,peak,cn,a],grad(-115,100,'#effeff',p.base),p.light);
+  poly([cn,peak,r,b],p.edge,p.light);
+  poly([l,a,bottom,base],grad(-20,135,p.base,p.deep),p.light);
+  poly([b,r,base,bottom],grad(-25,157,p.base,p.deep),p.light);
+  poly([a,cn,b,bottom],grad(-60,121,'#fff',p.light,p.mid),white,6);
   poly([l,peak,r,base],null,ink,7);
   at(turn*7,-7);expression(mood,0,.68);end();
   sparkle(-51,-68,17);
 }
 // Orthographic projection. The face follows the rotating front plane.
-function cube(mood,turn){
+function cube(mood,turn,p){
   const yaw=.52+.22*turn, tilt=.37+.06*turn, d=78;
   const u=Math.cos(yaw),v=Math.sin(yaw),s=Math.sin(tilt),q=Math.cos(tilt);
   const proj=(x,y,z)=>[d*(u*x-v*z),d*(q*y+s*(v*x+u*z))];
   const a=proj(-1,-1,1),b=proj(1,-1,1),e=proj(1,1,1),f=proj(-1,1,1);
   const g=proj(-1,-1,-1),j=proj(1,-1,-1),k=proj(1,1,-1);
   poly([a,g,j,k,e,f],ink,ink,17);
-  poly([a,g,j,b],grad(-120,110,'#faffff','#46e7ff','#26acff'),'#cdfcff');
-  poly([j,k,e,b],grad(-100,205,'#42e4ff','#1975ff','#6843e5'),'#a2f7ff');
-  poly([a,b,e,f],grad(-80,190,'#fff','#eaffff','#57f6ff'),'#fff',7);
+  poly([a,g,j,b],grad(-120,110,'#faffff',p.base,p.edge),p.light);
+  poly([j,k,e,b],grad(-100,205,p.base,p.edge,p.deep),p.light);
+  poly([a,b,e,f],grad(-80,190,'#fff',p.light,p.mid),'#fff',7);
   poly([a,g,j,k,e,f],null,ink,6);
   c.save();c.transform(u,s*v,0,q,-v*d,s*u*d);
   shape('M-62 -42 V-59 H-18',null,white,8);
-  shape('M-55 64 H55',null,'#58dfff',7);
+  shape('M-55 64 H55',null,p.base,7);
   expression(mood,0,1.03);c.restore();
   sparkle(b[0],b[1],18);
 }
 function hero(k,x,y,r,mood=0,turn=0){
+  const p=orbPaint[k%2];
   at(x,y,0,r/100);
-  if(k===0)point(mood);
+  if(k===0)point(mood,p);
   else if(k===1||k===2){
     const line=k===1?'M-94 0 H94':'M-94 -60 L0 19 L94 -60';
     const yn=k===1?0:19;
     shape(line,null,ink,106);
-    at(0,5);shape(line,null,'#147ada',87);end();
-    shape(line,null,grad(k===1?-44:-94,114,'#ffffff','#bdffff','#45efff','#13a8ff'),82);
+    at(0,5);shape(line,null,p.deep,87);end();
+    shape(line,null,grad(k===1?-44:-94,114,'#ffffff',p.light,p.base,p.edge),82);
     at(0,-24);shape(line,null,white,12);end();
     for(const side of [-1,1]){
       const ey=k===1?0:-60;
-      circle(side*94,ey,33,'#16a8ed',ink,7);
-      circle(side*94,ey-4,27,grad(ey-26,50,white,'#40ffff'));
+      circle(side*94,ey,33,p.edge,ink,7);
+      circle(side*94,ey-4,27,grad(ey-26,50,white,p.base));
       circle(side*94-6,ey-10,8,white);
     }
-    circle(0,yn+4,65,'#10baff',ink,7);
-    circle(0,yn,61,grad(yn-55,116,white,white,'#92ffff'),'#34dcff',5);
+    circle(0,yn+4,65,p.edge,ink,7);
+    circle(0,yn,61,grad(yn-55,116,white,p.light,p.mid),p.base,5);
     expression(mood,yn-4,.83);
   }else if(k<=5){
     const body=k===3?'M-19 -94 Q0 -126 19 -94 L103 49 Q121 84 82 84 H-82 Q-121 84 -103 49Z':
       k===4?'M-63 -86 H63 Q86 -86 86 -63 V63 Q86 86 63 86 H-63 Q-86 86 -86 63 V-63 Q-86 -86 -63 -86Z':
       'M-40 -90 H40 Q53 -90 60 -79 L103 -10 Q109 0 103 10 L60 79 Q53 90 40 90 H-40 Q-53 90 -60 79 L-103 10 Q-109 0 -103 -10 L-60 -79 Q-53 -90 -40 -90Z';
-    at(0,6);shape(body,'#1f7aff',ink,15);end();
-    shape(body,grad(-90,180,'#c6ffff','#45f3ff','#2195ff'),ink,7);
-    at(0,-4,0,.86);shape(body,grad(-100,180,white,white,'#9affff'),'#adffff',5);end();
-    shape(k===3?'M-67 58 H64':'M-41 61 H41',null,'#7cf8ff',8);
+    at(0,6);shape(body,p.deep,ink,15);end();
+    shape(body,grad(-90,180,p.light,p.base,p.edge),ink,7);
+    at(0,-4,0,.86);shape(body,grad(-100,180,white,p.light,p.mid),p.light,5);end();
+    shape(k===3?'M-67 58 H64':'M-41 61 H41',null,p.base,8);
     shape(k===3?'M-56 -9 L-9 -84':k===4?'M-68 -35 V-55 Q-68 -68 -57 -68 H-29':'M-82 -8 L-47 -66 H-20',null,'#fff',10);
     expression(mood,k===3?15:-4,k===3?.83:1.03);
-  }else if(k===6)crystal(mood,turn);
-  else cube(mood,turn);
+  }else if(k===6)crystal(mood,turn,p);
+  else cube(mood,turn,p);
   end();
 }
 function spike(x,y,r){
@@ -402,7 +408,7 @@ function bakeTokens(){
     // Keep the tips of the long forms inside the pickup halo.
     const sprites=[],size=Math.min(stages[k].size,stages[k].reach/[1.08,1.47,1.65,1.32,1.19,1.12,1.33,1.46][k]);
     for(let j=0;j<(k>=6?9:1);j++){
-      const tile=surface(172,172);glow(86,86,78,'#51dfff58');
+      const tile=surface(172,172);glow(86,86,78,hues[k%2]+'98');
       hero(k,86,86,size,0,(j-4)/4);sprites.push(tile);
     }
     const sad=surface(172,172);glow(86,86,78,'#ff729968');hero(k,86,86,size,-1);
@@ -730,7 +736,7 @@ function start(){
   mass=banked=cuts=links.length=pins.length=0;
   lights=beats=goals=missedCut=0;litAt=-1e4;missedBeats=false;
   massTime=bankTime=cutTime=-1e4;
-  hp=LIFE;moved=won=record=arranged=false;hit=catchTime=grazeTime=-1e4;shield=950;
+  hp=LIFE;moved=won=record=arranged=false;hit=catchTime=grazeTime=-1e4;shieldStart=0;shield=950;
   snaps=catches=snapped=noticeEnd=taken=offered=cornerSince=0;
   cornerId=-1;locked=pulse=prize=recent=null;notice='';
   const y=TOP+(H-TOP)*.59;orb={x:360,y,tx:360,ty:y,tilt:0};
@@ -789,7 +795,7 @@ function flip(){
   missedBeats=beats<BEAT_GOAL;
   missedCut=links.filter(l=>l.born<cycle&&!l.cut).length;
   lights=beats=0;
-  cycle++;warning=0;shield=Math.max(shield,cycle*CYCLE+500);
+  cycle++;warning=0;if(shield<t+500){shieldStart=t;shield=t+500}
   addLinks();
   for(const a of [...things,...pins]){
     a.near=a.guide=false;
@@ -1019,7 +1025,7 @@ function pickup(a,byCatch=false){
 function harm(a){
   hp--;mass=Math.floor(mass/2);combo=0;
   if(hp)cue((a.kind===4||a.pin?'WALL!  ':a.kind===3?'MOVE!  ':'HIT!  ')+'MASS HALVED', '#ff9db1',820);
-  chainEnd=0;hit=t;shield=t+1330;a.clear=true;a.near=false;
+  chainEnd=0;hit=shieldStart=t;shield=t+1330;a.clear=true;a.near=false;
   for(const b of things)b.near=false;
   for(const b of pins)b.near=false;
   for(const b of hunters)b.near=false;
@@ -1485,27 +1491,52 @@ function drawOrb(age,damage){
   const q=change&&!reduced?age/520:1;
   const ring=pickupRadius(),core=hurtRadius(),rot=reduced?0:t*.001;
   at(x,y);
-  circle(0,0,ring,'#64faff18','#99ffff90',2);
+  const tint=hues[cycle%2];
+  circle(0,0,ring,tint+'20',tint+'b0',2);
   if(t<shield){
-    const rr=ring+11+(reduced?0:2*Math.sin(t*.015));
-    circle(0,0,rr,'#ccffff1c',white,3.7);
-    arc(0,0,rr+4,rot*6,rot*6+1.2,sky,3);
+    const rr=ring+11,left=(shield-t)/(shield-shieldStart);
+    circle(0,0,rr,'#bfeaff20',ink,8);
+    circle(0,0,rr,null,'#71faffaa',4);
+    arc(0,0,rr,-Math.PI/2,TAU*left-Math.PI/2,white,6);
+    for(const side of [-1,1])sparkle(side*rr*.8,-side*rr*.6,10);
+  }
+  // Local impact rays leave the rest of the field steady.
+  if(damage<270){
+    const u=damage/270;
+    c.globalAlpha=1-u*u;
+    for(let i=0;i<10;i++){
+      at(0,0,i*TAU/10+.12);
+      c.translate(ring+(reduced?20:6+u*55),0);
+      shape('M-9 0 L18 -8 L43 0 L18 8Z',red,ink,3);
+      shape('M-5 0 L18 -4 L32 0 L18 4Z',white);
+      end();
+    }
+    c.globalAlpha=1;
   }
   if(change&&!reduced){
     c.globalAlpha=(1-q)*.86;
     circle(0,0,S.size+q*99,null,white,7*(1-q)+.5);
-    if(quality===2)circle(0,0,S.size+q*131,null,hues[cycle%2],5*(1-q)+.5);
+    circle(0,0,S.size+q*131,null,tint,12*(1-q)+1);
+    for(let i=0;i<4;i++){
+      const angle=i*TAU/4+q;
+      sparkle(Math.cos(angle)*ring,Math.sin(angle)*ring,16*(1-q),tint,angle);
+    }
     c.globalAlpha=1;
   }
   if(t-grazeTime<250&&!reduced){
     const dt=(t-grazeTime)/250;c.globalAlpha=1-dt;
     circle(0,0,ring+dt*42,null,sky,4);c.globalAlpha=1;
   }
-  const k=q<.19?cycle-1:cycle;
+  const k=cycle;
   const turn=k>=6&&!reduced?Math.round((Math.sin(t*.0036)+1)*4):k>=6?4:0;
   const tap=reduced?0:Math.max(0,1-(t-catchTime)/175);
   const z=q<.19?1-q*2.8:q<1?.53+.47*Math.min(1,(q-.19)*5)+.36*Math.sin((q-.19)/.81*Math.PI):1+tap*.12;
-  at(0,0,reduced?0:orb.tilt+(k===4?-.11:0)+(q<1?Math.sin(q*TAU)*.3:0),z);
+  // Compress, rebound and settle without moving the collision center.
+  const u=reduced?1:Math.min(1,damage/310);
+  const squash=u<1?.36*Math.cos(2.5*Math.PI*u)*(1-u)**2:0;
+  const lift=u<1?-9*Math.sin(Math.PI*u):0;
+  const tilt=reduced?0:orb.tilt+(k===4?-.11:0)+(q<1?Math.sin(q*TAU)*.3:0);
+  at(0,lift,tilt-.6*squash,z*(1+squash),z*(1-squash));
   stamp(damage<400?faces[k].sad:faces[k].sprites[turn],0,0,172*(1+mass*.043));
   end();
   // These two guides stay fixed at the simulation radii through squash and rotation.
@@ -1514,9 +1545,9 @@ function drawOrb(age,damage){
   for(let i=0;i<4;i++){
     const u=(i+.5)*Math.PI/2;
     arc(0,0,core,u-.18,u+.18,white,2.5);
-    arc(0,0,ring,rot+i*Math.PI/2,rot+i*Math.PI/2+.37,sky,3);
+    arc(0,0,ring,rot+i*Math.PI/2,rot+i*Math.PI/2+.37,tint,3);
   }
-  if(q<.4){c.globalAlpha=Math.max(0,1-Math.abs(q-.19)/.21);sparkle(0,0,74);c.globalAlpha=1}
+  if(q<.4){c.globalAlpha=Math.max(0,1-Math.abs(q-.19)/.21);sparkle(0,-S.size*.7,32);c.globalAlpha=1}
   end();
 }
 function effects(){
@@ -1565,7 +1596,7 @@ function arena(){
   if(!reduced)for(let i=1;i<=trailCount;i++){
     const p=trail[(trailHead+16-i)%16],a=1-(t-p.born)/244;
     if(a<=0||(p.x-orb.x)**2+(p.y-orb.y)**2<225)continue;
-    c.globalAlpha=.32*a;circle(p.x,p.y,stages[cycle].size*.8*a,i%3?sky:'#7b77ff');
+    c.globalAlpha=.32*a;circle(p.x,p.y,stages[cycle].size*.8*a,i%3?col:white);
   }
   c.globalAlpha=1;
   cornerArt();
