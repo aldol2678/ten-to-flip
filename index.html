@@ -16,12 +16,12 @@ canvas{display:block;outline:none;box-shadow:0 0 70px #05042088}
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="TEN TO FLIP. Drag anywhere to steer. Collect the safe shape and dodge the other. Spikes always hurt. Lift near danger as the ten-second timer hits zero to catch it. Roles swap as the wave passes. Survive eight cycles."></canvas>
+<canvas id="game" aria-label="TEN TO FLIP. Drag anywhere to steer. Collect the safe shape and dodge the other. Avoid solid red links and cut mint dashes. Collect to grow, then bank mass. Spikes always hurt. Lift near danger as the ten-second timer hits zero to catch it. Roles swap as the wave passes. Survive eight cycles."></canvas>
 <script>
 'use strict';
 (() => {
 const canvas=document.getElementById('game'), screen=canvas.getContext('2d',{alpha:false});
-const W=720, CYCLE=10000, TOTAL=8, LIFE=4, TOP=306, R=28, TAU=Math.PI*2;
+const W=720, CYCLE=10000, TOTAL=8, LIFE=4, TOP=354, R=28, TAU=Math.PI*2;
 // All gameplay timers use active milliseconds, including grace and cooldowns.
 const SWEEP=700, SNAP=250, AIM=1500, LOCK_RANGE=235, PULSE=320;
 const SNAP_BONUS=200, CATCH_BONUS=600;
@@ -33,10 +33,10 @@ const stages=[
   {name:'LINE',     size:28, reach:33, hurt:23, speed:95,  count:5},
   {name:'ANGLE',    size:32, reach:38, hurt:25, speed:111, count:6},
   {name:'TRIANGLE', size:35, reach:43, hurt:27, speed:128, count:7},
-  {name:'SQUARE',   size:38, reach:48, hurt:30, speed:145, count:8},
-  {name:'HEXAGON',  size:41, reach:53, hurt:33, speed:162, count:9},
-  {name:'CRYSTAL',  size:44, reach:59, hurt:36, speed:181, count:10},
-  {name:'CUBE',     size:47, reach:65, hurt:39, speed:202, count:11}
+  {name:'SQUARE',   size:38, reach:48, hurt:30, speed:140, count:8},
+  {name:'HEXAGON',  size:41, reach:53, hurt:33, speed:151, count:8},
+  {name:'CRYSTAL',  size:44, reach:59, hurt:36, speed:162, count:9},
+  {name:'CUBE',     size:47, reach:65, hurt:39, speed:176, count:10}
 ];
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)), rand=(a,b)=>a+Math.random()*(b-a);
 // Cosmetic detail must not change the gameplay random sequence.
@@ -53,6 +53,33 @@ let score=0,combo=0,maxCombo=0,grazes=0,chainEnd=0,hp=LIFE,cycle=0,t=0,last=0,or
 let shield=0,hit=-1e4,warning=0,catchTime=-1e4,grazeTime=-1e4;
 let snaps=0,catches=0,snapped=0,locked=null,pulse=null,prize=null,recent=null;
 let notice='',noticeEnd=0,noticeColor=gold,arranged=false,cornerId=-1,cornerSince=0;
+const CAP=10, BANK=300, CUT=1250, HUNTER_GAP=270;
+const red='#ff415b',cutColor='#56ffbb';
+let mass=0,banked=0,cuts=0,links=[],pins=[],massTime=-1e4,bankTime=-1e4,cutTime=-1e4;
+// One light per active second. Closed beats stay closed, even through pause.
+const BEAT_GOAL=5;
+let lights=0,beats=0,goals=0,litAt=-1e4,missedCut=0,missedBeats=false;
+// Optional, local-only QA readout. Leave the arena unobstructed during play.
+const samples=window.location?.hash==='#perf'?[]:null;
+let sampleAt=0,readout='';
+function reportTiming(){
+  if(!samples?.length)return;
+  const ordered=samples.slice().sort((a,b)=>a-b);
+  const n=ordered.length,sum=ordered.reduce((a,b)=>a+b,0);
+  readout=n+' frames   '+(1000*n/sum).toFixed(1)+' FPS   p95 '+ordered[Math.ceil(n*.95)-1].toFixed(1)+' ms';
+}
+const slot=()=>Math.min(9,Math.floor((t-cycle*CYCLE)/1000));
+function tickClock(){
+  const bit=1<<slot();
+  if(lights&bit)return;
+  lights|=bit;beats++;litAt=t;
+  if(beats===BEAT_GOAL){
+    goals++;score+=900;tone(1120,1670,.22,'sine',.07,.35);
+  }else if(beats>BEAT_GOAL)score+=120;
+}
+const hurtRadius=()=>stages[cycle].hurt+mass*2.4;
+const pickupRadius=()=>stages[cycle].reach+R;
+const mult=()=>1+mass/10;
 let taken=0,offered=0,perfLast=0;
 let orb,things=[],hunters=[],drag=null,moved=false,won=false,record=false,quality=reduced?0:2;
 let frameTime=0,frameCount=0,slowFrames=0,stable=0,homeTime=0,endTime=0;
@@ -402,7 +429,7 @@ function resize(){
   const old=H;H=Math.round(height*W/width);extra=H-1280;
   nativeScale=clamp(width*Math.min(devicePixelRatio||1,2.3)/W,.5,1.28);
   if(orb&&old!==H){
-    for(const a of [orb,...things,...hunters]){
+    for(const a of [orb,...things,...hunters,...pins]){
       a.y=TOP+54+(a.y-TOP-54)*(H-TOP-108)/(old-TOP-108);
     }
     orb.ty=orb.y;orb.tx=orb.x;
@@ -410,7 +437,9 @@ function resize(){
     for(const p of [pulse,prize,recent])if(p)p.y=TOP+(p.y-TOP)*(H-TOP)/(old-TOP);
     trailCount=floatCount=sparkCount=0;
     if(state==='play'||state==='paused'){
-      density();for(const a of things)updateRole(a);
+      for(const a of pins)a.y=pinY(a.fraction);
+      for(const l of links)l.clear=true;
+      density();for(const a of [...things,...pins])updateRole(a);
     }
   }
   release();resolution();bakeTokens();
@@ -528,15 +557,20 @@ function homeArt(cy){
   }
   sparkle(-180,111,11);sparkle(168,-145,11,gold);
   sparkle(-290,-142,13);sparkle(117,52,13);end();
-  const y=851+extra*.59;
-  token(0,106,y,26);text('COLLECT',230,y+2,34,mint,6,170);
+  const y=836+extra*.58;
+  token(0,94,y,25);text('COLLECT',218,y+2,32,mint,6,174);
   at(360,y);shape('M-18 -8 H18 L8 -17 M18 8 H-18 L-8 17',null,white,5);end();
-  token(1,439,y,25);text('DODGE',552,y+2,34,pink,6,145);
-  text('Drag to move. Roles flip every 10s!',360,911+extra*.68,32,white,4,616);
-  const tip=971+extra*.77;
-  box(55,tip-25,610,51,24,'#100c3fa8','#6655bc',2);
-  at(83,tip);shape('M-7 2 L0 -6 L7 2 M-7 10 L0 2 L7 10',null,gold,4);end();
-  text('Lift at zero to catch nearby danger!',375,tip+1,28,gold,0,539);
+  token(1,435,y,24);crossBadge(455,y-17,11);text('DODGE',561,y+2,32,white,6,158);
+  const row=898+extra*.67;
+  box(49,row-28,622,57,23,'#110d42ac','#7563cc',2);
+  wire(75,row,153,row,red,11);wire(75,row,153,row,'#ffb2b0',3);crossBadge(114,row,15);
+  text('AVOID',222,row+1,28,'#ff96ab',0,108);
+  text('10s',354,row,26,white);
+  at(403,row);shape('M-11 0 H9 L2 -7 M9 0 L2 7',null,white,4);end();
+  c.setLineDash([10,9]);wire(459,row,550,row,cutColor,6);c.setLineDash([]);
+  shears(503,row,.76);text('CUT',606,row+1,28,cutColor);
+  const tip=973+extra*.77;
+  text('Drag to collect. Lift near × at 0 to bank!',360,tip,30,gold,5,625);
   button('PLAY',playY());
   const bottom=1227+extra*.96;
   text('SURVIVE  8  CYCLES',360,bottom,26,'#d2cfff');
@@ -584,7 +618,7 @@ function resultArt(cy){
   text('RANK',0,-32,22,tint);
   text(rank,0,16,69,white);end();
   const line=(l,r,i,col=white)=>{
-    const ly=y+179+(h-181)*(i+.5)/6;
+    const ly=y+179+(h-181)*(i+.5)/7;
     text(l,120,ly,26,'#cfccfa',0,220,'left');
     text(r,600,ly,29,col,0,256,'right');
   };
@@ -592,14 +626,21 @@ function resultArt(cy){
   line('BEST CYCLE',furthest+' / 8'+(furthest>previousCycle?'   NEW!':''),1,gold);
   line('COLLECTED',taken+' / '+offered+'   '+rate+'%',2,mint);
   line('TOP COMBO',maxCombo+'   ×'+factor(maxCombo),3);
-  line('NEAR MISSES',String(grazes),4);
+  line('CUT / BANKED',cuts+' / '+banked,4,cutColor);
   line('CATCH / SNAP',catches+' / '+snaps,5,gold);
-  text((won?'CLEARED IN  ':'SURVIVED  ')+(Math.floor(t/100)/10).toFixed(1)+' s',360,1227+extra*.96,26,'#c8c4ff');
+  line('5-BEAT GOALS',goals+' / 8',6,'#b5acff');
+  if(won&&rank!=='S'){
+    const a=rank==='B';
+    text(a?'A   ·   40%   /   3 cuts   /   3 catches   /   16 banked   /   3 goals':
+      'S   ·   55%   /   6 cuts   /   5 catches   /   35 banked   /   6 goals',
+      360,1225+extra*.96,23,'#dcd6ff',0,670);
+  }else text((won?'CLEARED IN  ':'SURVIVED  ')+(Math.floor(t/100)/10).toFixed(1)+' s',360,1227+extra*.96,26,'#c8c4ff');
 }
 function collectionRate(){return offered?Math.round(100*taken/offered):0}
 function grade(rate){
-  if(won&&catches>=5&&rate>=45)return 'S';
-  if(won)return 'A';
+  if(won&&catches>=5&&banked>=35&&cuts>=6&&goals>=6&&rate>=55)return 'S';
+  if(won&&catches>=3&&banked>=16&&cuts>=3&&goals>=3&&rate>=40)return 'A';
+  if(won)return 'B';
   return cycle>=5?'B':cycle>=2?'C':'D';
 }
 function heart(x,y,full){
@@ -610,13 +651,13 @@ function heart(x,y,full){
 function buildHud(){
   const k=cycle%2,col=hues[k];
   const panel=surface(W,TOP-8);
-  text('SCORE',29,34,23,'#c1bffd',0,95,'left');
+  text('MASS',25,34,21,gold,0,71,'left');
   for(let i=0;i<LIFE;i++)heart(286+i*49,35,hp>i);
   text((cycle+1)+'/8  ·  '+stages[cycle].name,360,83,27,white,0,239);
   control(561,'sound');control(654,'pause');
   circle(360,190,81,ink,'#433e7d',9);
   circle(360,190,70,'#171245','#2e2c70',3);
-  for(let i=0;i<TOTAL;i++)box(35+i*82,282,75,8,4,i<cycle?'#8f89d7':i===cycle?col:'#363166');
+
   header=panel;
   function legend(split){
     for(let i=0;i<2;i++){
@@ -684,17 +725,21 @@ function adapt(dt){
   }
 }
 function start(){
+  if(samples){samples.length=0;sampleAt=0;readout=''}
   release();state='play';t=cycle=combo=maxCombo=grazes=score=warning=chainEnd=0;
+  mass=banked=cuts=links.length=pins.length=0;
+  lights=beats=goals=missedCut=0;litAt=-1e4;missedBeats=false;
+  massTime=bankTime=cutTime=-1e4;
   hp=LIFE;moved=won=record=arranged=false;hit=catchTime=grazeTime=-1e4;shield=950;
   snaps=catches=snapped=noticeEnd=taken=offered=cornerSince=0;
   cornerId=-1;locked=pulse=prize=recent=null;notice='';
   const y=TOP+(H-TOP)*.59;orb={x:360,y,tx:360,ty:y,tilt:0};
   things.length=hunters.length=sparkCount=floatCount=trailCount=trailHead=0;
-  density();buildArt();chime();syncMusic(true);
+  addLinks();density();buildArt();chime();syncMusic(true);
   origin=last=performance.now();resetPerf();
 }
 function finish(win){
-  state='result';won=win;release();syncMusic();previousBest=best;previousCycle=furthest;
+  reportTiming();state='result';won=win;release();syncMusic();previousBest=best;previousCycle=furthest;
   record=score>best;best=Math.max(score,best);furthest=Math.max(cycle+1,furthest);
   try{
     localStorage.setItem(scoreKey,String(best));localStorage.setItem(cycleKey,String(furthest));
@@ -704,7 +749,7 @@ function finish(win){
   buildArt();endTime=performance.now();
 }
 function freeze(){
-  state='paused';release();syncMusic();dirty=true;
+  reportTiming();sampleAt=0;state='paused';release();syncMusic();dirty=true;
 }
 function pause(){
   if(state!=='play')return;
@@ -734,15 +779,19 @@ function updateRole(a){
     a.side=side;a.offer=a.near=false;
     // The bottom of the sweep turns after global protection expires.
     // A newly dangerous object already touching the player must separate first.
-    const r=stages[cycle].hurt+R;
+    const r=hurtRadius()+R;
     a.clear=side!==a.kind&&(a.x-orb.x)**2+(a.y-orb.y)**2<=r*r;
     if(a===locked&&side===a.kind){awardCatch(a);return}
   }
   countOffer(a);
 }
 function flip(){
+  missedBeats=beats<BEAT_GOAL;
+  missedCut=links.filter(l=>l.born<cycle&&!l.cut).length;
+  lights=beats=0;
   cycle++;warning=0;shield=Math.max(shield,cycle*CYCLE+500);
-  for(const a of things){
+  addLinks();
+  for(const a of [...things,...pins]){
     a.near=a.guide=false;
     a.eligible=(!a.respawn&&a.ready<=t&&a.kind!==a.side)?cycle:0;
   }
@@ -760,7 +809,7 @@ function cue(str,color=gold,ms=840){
 }
 function nearest(id){
   let best=null,d2=LOCK_RANGE*LOCK_RANGE;
-  for(const a of things){
+  for(const a of [...things,...pins]){
     if(a.respawn||t<a.ready||a.kind!==id%2||(id===cycle&&a.eligible!==id))continue;
     const r=(a.x-orb.x)**2+(a.y-orb.y)**2;
     if(r<=d2){d2=r;best=a}
@@ -776,10 +825,12 @@ function targetForDisplay(){
 function awardCatch(a,alreadyTaken=false){
   locked=null;catches++;
   const extra=alreadyTaken?0:pickup(a,true);
-  score+=CATCH_BONUS;
+  const deposit=mass;
+  banked+=deposit;mass=0;bankTime=t;
+  score+=CATCH_BONUS+deposit*BANK;
   prize={x:a.x,y:a.y,born:t,kind:snapped%2};
   burst(a.x,a.y,gold,21,1.1);
-  cue('FLIP CATCH!  +'+(SNAP_BONUS+CATCH_BONUS+extra),gold,1270);
+  cue('CATCH!   BANK '+deposit+'   +'+(SNAP_BONUS+CATCH_BONUS+extra+deposit*BANK),gold,1450);
   tone(660,1320,.17,'triangle',0,.62);tone(970,1950,.21,'sine',.09,.45);
 }
 function kick(a){
@@ -807,6 +858,7 @@ function trySnap(){
     return;
   }
   if(Math.abs(offset)>SNAP){
+    if(t-drag.began<180)return;
     const early=offset<0;
     cue(early?'EARLY  ·  DRAG AGAIN':'LATE  ·  MISSED SNAP',early?'#ffba6c':'#ff9eb6',early?480:850);
     tone(330,215,.1,'triangle',0,.27);return;
@@ -884,9 +936,10 @@ function place(a,fresh=false){
   // Pick the best clear position, including the existing hunters and the player.
   for(let i=0;i<28;i++){
     const x=rand(63,657),y=rand(TOP+56,H-74);
-    const margin=spike?225:a.kind===roleAt(y)?45:104;
+    const margin=spike?HUNTER_GAP:a.kind===roleAt(y)?45:104;
     let gap=Math.hypot(orb.x-x,orb.y-y)-margin;
     if(fresh)gap=Math.min(gap,Math.hypot(Math.max(0,Math.abs(x-360)-160),H-115-y)+34);
+    for(const p of pins)if(!p.respawn)gap=Math.min(gap,Math.hypot(x-p.x,y-p.y));
     for(const b of things)if(a!==b&&!b.respawn){
       const dx=b.x-x,dy=b.y-y;
       gap=Math.min(gap,Math.sqrt(dx*dx+dy*dy));
@@ -894,6 +947,10 @@ function place(a,fresh=false){
     for(const b of hunters)if(a!==b&&!b.respawn)gap=Math.min(gap,Math.hypot(b.x-x,b.y-y)-30);
     if(gap>bestGap){bestGap=gap;a.x=x;a.y=y}
     if(gap>170)break;
+  }
+  // Random candidates optimize spacing. The far corner supplies a hard lower bound.
+  if(spike&&Math.hypot(a.x-orb.x,a.y-orb.y)<HUNTER_GAP){
+    a.x=orb.x<360?657:63;a.y=orb.y<(TOP+H)/2?H-74:TOP+56;
   }
   const angle=rand(0,TAU);
   a.vx=Math.cos(angle);a.vy=Math.sin(angle);a.speed=rand(.86,1.14);
@@ -946,21 +1003,25 @@ function label(str,x,y,col,wide=false){
   p.born=t;p.color=col;p.wide=wide;
 }
 function pickup(a,byCatch=false){
-  countOffer(a);taken++;
+  countOffer(a);taken++;tickClock();
   if(!byCatch&&a.eligible===cycle&&cycle&&t-cycle*CYCLE<=SNAP&&snapped!==cycle){
     recent={x:a.x,y:a.y,id:cycle};
   }
   combo=t<=chainEnd?combo+1:1;maxCombo=Math.max(maxCombo,combo);
   chainEnd=t+CHAIN;catchTime=t;
-  const pts=100*factor();score+=pts;
+  if(!byCatch&&mass<CAP){mass++;massTime=t}
+  const pts=6*(10+mass)*factor();score+=pts;
   if(!byCatch)label('+'+pts,a.x,a.y-38,gold);
   burst(a.x,a.y,hues[a.kind],13);
-  a.respawn=t+rand(610,940);a.clear=a.guide=false;
+  a.respawn=a.pin?Infinity:t+rand(610,940);a.clear=a.guide=false;
   const note=490+Math.min(10,combo)*55;tone(note,note*1.63,.13);return pts;
 }
 function harm(a){
-  hp--;combo=0;chainEnd=0;hit=t;shield=t+1330;a.clear=true;a.near=false;
+  hp--;mass=Math.floor(mass/2);combo=0;
+  if(hp)cue((a.kind===4||a.pin?'WALL!  ':a.kind===3?'MOVE!  ':'HIT!  ')+'MASS HALVED', '#ff9db1',820);
+  chainEnd=0;hit=t;shield=t+1330;a.clear=true;a.near=false;
   for(const b of things)b.near=false;
+  for(const b of pins)b.near=false;
   for(const b of hunters)b.near=false;
   burst(orb.x,orb.y,'#ff668d',24);tone(188,46,.28,'sawtooth',0,.32);
   if(a.kind===2)a.respawn=t+1150;
@@ -968,11 +1029,11 @@ function harm(a){
   else buildHud();
 }
 function contact(a){
-  const good=a.kind===a.side,S=stages[cycle],dx=a.x-orb.x,dy=a.y-orb.y;
-  const d2=dx*dx+dy*dy,edge=S.hurt+(a.kind===2?28:R-5);
+  const good=a.kind===a.side,dx=a.x-orb.x,dy=a.y-orb.y;
+  const d2=dx*dx+dy*dy,edge=hurtRadius()+(a.kind===2?28:R-5);
   if(a===locked)return;
   if(good){
-    if(t>=a.ready&&d2<=(R+S.reach)**2)pickup(a);
+    if(t>=a.ready&&d2<=pickupRadius()**2)pickup(a);
     return;
   }
   // A shielded overlap cannot hurt until the silhouettes separate.
@@ -1047,7 +1108,69 @@ function stalk(a,dt){
   if(wall&&a.mode==='dash'){a.mode='seek';a.until=t+2450}
   contact(a);
 }
+// Pairs stay on their rails for one danger phase and one harvest phase.
+// x uses board units. y is a fraction of the live field, including on resize.
+const layouts=[
+  [[55,.32,425,.43]],
+  [[665,.66,320,.55]],
+  [[225,.009,345,.36]],
+  [[435,.993,295,.63]],
+  [[55,.23,296,.36],[665,.57,435,.45]],
+  [[232,.993,330,.69],[516,.009,395,.28]],
+  [[55,.48,290,.6],[665,.76,453,.62]],
+  []
+];
+const pinY=f=>TOP+54+(H-TOP-119)*f;
+function addLinks(){
+  links=links.filter(l=>l.born===cycle-1);
+  pins=links.flatMap(l=>[l.a,l.b]);
+  const ready=t+(cycle?2200:1550);
+  function pin(x,fraction){
+    const y=pinY(fraction);
+    const p={pin:true,x,fraction,y,kind:1-cycle%2,side:roleAt(y),ready,respawn:0,
+      clear:false,near:false,cool:0,offer:false,eligible:0};
+    pins.push(p);return p;
+  }
+  for(const [x,f,u,g] of layouts[cycle]){
+    links.push({a:pin(x,f),b:pin(u,g),born:cycle,cut:0,ready,clear:false});
+  }
+}
+function harvest(l){return l.born<cycle&&l.a.side===l.a.kind&&l.b.side===l.b.kind}
+function linkContacts(px,py){
+  for(const p of pins){
+    if(p.respawn)continue;
+    updateRole(p);
+    if(!p.respawn)contact(p);
+    if(state!=='play')return;
+  }
+  for(const l of links){
+    if(l.cut)continue;
+    const {a,b}=l,dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy;
+    const x=orb.x-a.x,y=orb.y-a.y;
+    if(l.born===cycle){
+      const f=clamp((x*dx+y*dy)/len2,0,1);
+      const d=Math.hypot(x-dx*f,y-dy*f),edge=hurtRadius()+8;
+      if(d>edge+5)l.clear=false;
+      if(d<=edge){
+        if(t<l.ready||t<shield)l.clear=true;
+        else if(!l.clear){l.kind=4;harm(l);if(state!=='play')return}
+      }
+    }else if(harvest(l)){
+      // A true segment intersection. Following the wire or hovering near it pays nothing.
+      const before=dx*(py-a.y)-dy*(px-a.x),after=dx*y-dy*x;
+      if(before===0||before*after>0)continue;
+      const f=before/(before-after),ix=px+(orb.x-px)*f,iy=py+(orb.y-py)*f;
+      const along=((ix-a.x)*dx+(iy-a.y)*dy)/len2;
+      if(along<=0||along>=1)continue;
+      l.cut=cutTime=t;l.ix=ix;l.iy=iy;cuts++;score+=CUT;
+      label('CUT +'+CUT,ix,iy-66,cutColor,true);
+      burst(ix,iy,cutColor,18);
+      tone(1680,480,.15,'triangle',0,.52);
+    }
+  }
+}
 function step(dt){
+  const px=orb.x,py=orb.y;
   const dx=orb.tx-orb.x,dy=orb.ty-orb.y;
   const f=Math.min(1-Math.exp(-32*dt),1550*dt/Math.max(.001,Math.hypot(dx,dy)));
   orb.x+=dx*f;orb.y+=dy*f;
@@ -1064,6 +1187,16 @@ function step(dt){
     for(let j=0;j<i;j++){
       const b=things[j];if(!b.respawn&&b!==locked)ricochet(a,b);
     }
+    for(const p of pins){
+      if(p.respawn||t<p.ready||a.guide)continue;
+      const rx=a.x-p.x,ry=a.y-p.y,dist=Math.hypot(rx,ry);
+      if(dist>=60||dist<.001)continue;
+      const nx=rx/dist,ny=ry/dist,dot=nx*a.vx+ny*a.vy;
+      if(dot<0){a.vx-=2*nx*dot;a.vy-=2*ny*dot}
+      // Steer out of a newly armed pin gradually, without teleporting the token.
+      const push=Math.min(60-dist,dt*100);
+      a.x+=push*nx;a.y+=push*ny;
+    }
     bound(a,51);
   }
   // Test after all ricochets so the visual centre, wave and contact share a side.
@@ -1074,6 +1207,7 @@ function step(dt){
     if(!a.respawn)contact(a);
     if(state!=='play')return;
   }
+  linkContacts(px,py);if(state!=='play')return;
   if(t>=CYCLE-SNAP-100&&t<=CYCLE)keepRingInReach();
   for(const a of hunters){stalk(a,dt);if(state!=='play')return}
   heat();
@@ -1119,6 +1253,25 @@ function advance(now,raf=false){
 function arc(x,y,r,from,to,col,w){
   c.strokeStyle=col;c.lineWidth=w;c.beginPath();c.arc(x,y,r,from,to);c.stroke();
 }
+function drawClock(age){
+  const now=slot(),good=beats>=BEAT_GOAL,wonColor='#c5adff';
+  const prev=cycle&&age<1000;
+  const x=29,y=329;
+  const status=prev&&missedBeats?'MISSED':prev&&!missedBeats?'GOAL!':
+    good&&t-litAt<650?(beats===BEAT_GOAL?'+900':'+120'):'BEATS';
+  const tint=prev&&missedBeats?'#ff9aab':good||prev?wonColor:'#d5d1ff';
+  text(status,x,y+1,23,tint,0,104,'left');
+  text(Math.min(beats,BEAT_GOAL)+'/'+BEAT_GOAL,175,y+1,27,good?wonColor:white,0,75);
+  for(let i=0;i<10;i++){
+    const px=222+i*47,lit=lights&(1<<i),current=i===now,miss=i<now&&!lit;
+    box(px,y-14,39,28,8,lit?'#ad8bff':miss?'#35234e':'#383366',current?white:lit?'#e2d8ff':'#655a99',current?4:1.5);
+    at(px+19.5,y);
+    if(lit)shape('M-7 0 L-2 5 L8 -5',null,ink,4);
+    else if(miss)shape('M-5 -5 L5 5 M5 -5 L-5 5',null,'#ff9fb3',3);
+    else if(current)circle(0,0,4,white);
+    end();
+  }
+}
 function hud(){
   const safe=cycle%2,age=t-cycle*CYCLE,left=CYCLE-age,seconds=Math.ceil(left/1000),warn=left<=3000;
   const wave=sweeping(),aim=cycle<TOTAL-1&&left<=AIM;
@@ -1129,8 +1282,11 @@ function hud(){
   c.drawImage(wave?splitHud:header,0,0,W,TOP-8);
   text(String(score).padStart(5,'0'),28,79,45,white,0,198,'left');
   const active=combo>0;
-  box(128,14,78,39,15,active?gold:'#3b3477');
-  text('×'+factor(),167,36,30,active?ink:'#ddd9ff',0,64);
+  const bank=t-bankTime<1000,loss=t-hit<620,pop=t-massTime<200;
+  const shade=loss?pink:bank?mint:gold;
+  text(String(mass),121,34,28,shade,0,44);
+  box(153,13,93,40,14,bank||pop||loss?shade:'#393175');
+  text('×'+mult().toFixed(1),199,34,27,bank||pop||loss?ink:shade,0,85);
   if(active)box(29,108,176*clamp((chainEnd-t)/CHAIN,0,1)+.1,5,2,gold);
   if(beat)circle(360,190,69,'#ffac2825');
   const tint=warn?gold:white;
@@ -1152,6 +1308,7 @@ function hud(){
     else c.drawImage(digits[seconds],360-63*z,174-49*z,126*z,98*z);
     text(cycle===7?'TO WIN':'TO FLIP',360,227,22,tint,0,119);
   }
+  drawClock(age);
   let msg='',accent=gold;
   if(t<noticeEnd&&!ready){msg=notice;accent=noticeColor}
   else if(open){
@@ -1160,12 +1317,24 @@ function hud(){
   }
   else if(aim)msg=nearest(id)?(drag?'TARGET IN RANGE  ·  LIFT AT 0':'HOLD NOW  ·  LIFT AT 0'):'GET NEAR A ×  ·  LIFT AT 0';
   else if(wave){msg='FLIP!   FOLLOW THE WAVE';accent=sky}
+  else if(cycle&&age<1480&&snapped!==cycle){msg='NO CATCH  ·  MASS CARRIED';accent='#ffc294'}
+  else if(missedCut&&age<2550&&age>=1480){msg='UNCUT  ×'+missedCut+'   ·   LINK EXPIRED';accent='#ff9aab'}
+  else if(t-cutTime<820){msg='CUT!  +'+CUT;accent=cutColor}
+  else if(cycle===0&&age<2900){msg='AVOID RED ×   ·   CUT DASHES AFTER FLIP';accent='#ff90a4'}
+  else if(cycle===0&&age<5650){msg='1 SAFE EACH SECOND  ·  LIGHT 5 FOR +900';accent='#d5bdff'}
+  else if(cycle===0&&age<8500){msg='GROW FOR POINTS  ·  CATCH TO BANK'}
+  else if(cycle===1&&age<4500){msg='CROSS THE MINT DASHES TO CUT';accent=cutColor}
   else if(cycle===2&&age<3200){msg='SPIKES ALWAYS HURT';accent='#ffbe71'}
-  if(msg){
-    box(22,263,676,39,17,ink);
+  if(!msg){
+    text('CUT  '+cuts,108,288,23,cutColor);
+    text('CATCH  '+catches,307,288,23,gold);
+    if(cycle<TOTAL-1)text('BANK  +'+(mass*BANK),556,288,23,gold);
+    else text('FINAL RUN',556,288,23,sky);
+  }else{
+    box(22,273,676,36,17,ink);
     const fill=open||accent===gold&&t<noticeEnd;
-    box(74,264,572,37,17,fill?accent:'#221857',accent,2);
-    text(msg,360,284,26,fill?ink:accent,0,528);
+    box(38,273,644,35,17,fill?accent:'#221857',accent,2);
+    text(msg,360,291,26,fill?ink:accent,0,615);
   }
 }
 function drawWave(){
@@ -1239,6 +1408,61 @@ function cornerArt(){
   text('MOVE!',x+(k%2?-143:143),y+(k>1?-144:144),28,col,8,113);
 }
 
+function wire(x,y,u,v,col,w){
+  c.beginPath();c.moveTo(x,y);c.lineTo(u,v);strokeFill(null,col,w);
+}
+function shears(x,y,s=1){
+  at(x,y,0,s);circle(0,0,23,ink,cutColor,3);
+  circle(-9,-8,4,null,cutColor,3);circle(-9,8,4,null,cutColor,3);
+  shape('M-5 -6 L12 9 M-5 6 L12 -9',null,white,4);end();
+}
+function drawLinks(){
+  for(const l of links){
+    const {a,b}=l,dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);
+    const mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+    if(l.cut){
+      const q=(t-l.cut)/650;
+      if(q<1){
+        c.globalAlpha=1-q;
+        for(const p of [a,b])wire(p.x,p.y,p.x*q+l.ix*(1-q),p.y*q+l.iy*(1-q),cutColor,7);
+        c.globalAlpha=1;
+        at(l.ix,l.iy);circle(0,0,23,cutColor,ink,4);
+        shape('M-10 0 L-3 8 L12 -9',null,ink,6);end();
+      }
+      continue;
+    }
+    const safe=harvest(l),wait=l.born<cycle&&!safe,arming=l.born===cycle&&t<l.ready;
+    if(wait){
+      wire(a.x,a.y,b.x,b.y,'#c9ceff88',5);continue;
+    }
+    c.save();
+    if(arming||l.clear&&!safe)c.globalAlpha=.58;
+    wire(a.x,a.y,b.x,b.y,ink,safe?12:21);
+    if(safe){
+      c.setLineDash([17,17]);c.lineDashOffset=reduced?0:-t*.045;
+      wire(a.x,a.y,b.x,b.y,cutColor,8);c.setLineDash([]);
+      shears(mx,my);
+    }else{
+      const flash=t%CYCLE>=7000,phase=reduced?.5:(1+Math.sin(t*.014))*.5;
+      if(flash)wire(a.x,a.y,b.x,b.y,'rgba(255,216,90,'+(.18+.49*phase)+')',23);
+      wire(a.x,a.y,b.x,b.y,red,15);
+      wire(a.x,a.y,b.x,b.y,'#ffb3ab',4);
+      at(a.x,a.y,Math.atan2(dy,dx));
+      for(let x=60;x<d-40;x+=43){
+        at(x,0);shape('M-8 -5 L0 -14 L8 -5 M-8 5 L0 14 L8 5',red);end();
+      }
+      end();crossBadge(mx,my,20);
+      if(arming)arc(mx,my,25,-Math.PI/2,TAU*clamp(1-(l.ready-t)/1550,0,1)-Math.PI/2,white,4);
+    }
+    c.restore();
+  }
+  for(const p of pins){
+    if(p.respawn)continue
+    if(t<p.ready)c.globalAlpha=.52;
+    stamp(tiles[p.kind+(p.kind===p.side&&t>=p.ready?0:2)],p.x,p.y,120);
+    c.globalAlpha=1;
+  }
+}
 function drawHunter(a){
   if(a.respawn)return;
   const size=clamp(1-(a.ready-t)/500,.14,1);
@@ -1259,7 +1483,7 @@ function drawHunter(a){
 function drawOrb(age,damage){
   const x=orb.x,y=orb.y,S=stages[cycle],change=cycle&&age<520;
   const q=change&&!reduced?age/520:1;
-  const ring=S.reach,rot=reduced?0:t*.001;
+  const ring=pickupRadius(),core=hurtRadius(),rot=reduced?0:t*.001;
   at(x,y);
   circle(0,0,ring,'#64faff18','#99ffff90',2);
   if(t<shield){
@@ -1282,13 +1506,14 @@ function drawOrb(age,damage){
   const tap=reduced?0:Math.max(0,1-(t-catchTime)/175);
   const z=q<.19?1-q*2.8:q<1?.53+.47*Math.min(1,(q-.19)*5)+.36*Math.sin((q-.19)/.81*Math.PI):1+tap*.12;
   at(0,0,reduced?0:orb.tilt+(k===4?-.11:0)+(q<1?Math.sin(q*TAU)*.3:0),z);
-  stamp(damage<400?faces[k].sad:faces[k].sprites[turn],0,0,172);
+  stamp(damage<400?faces[k].sad:faces[k].sprites[turn],0,0,172*(1+mass*.043));
   end();
   // These two guides stay fixed at the simulation radii through squash and rotation.
-  circle(0,0,S.hurt,null,'#1975b5a0',1.8);
+  circle(0,0,core,null,mass?'#ffcd5899':'#1975b5a0',2);
+  if(mass)arc(0,0,core,-Math.PI/2,TAU*mass/CAP-Math.PI/2,gold,4);
   for(let i=0;i<4;i++){
     const u=(i+.5)*Math.PI/2;
-    arc(0,0,S.hurt,u-.18,u+.18,white,2.5);
+    arc(0,0,core,u-.18,u+.18,white,2.5);
     arc(0,0,ring,rot+i*Math.PI/2,rot+i*Math.PI/2+.37,sky,3);
   }
   if(q<.4){c.globalAlpha=Math.max(0,1-Math.abs(q-.19)/.21);sparkle(0,0,74);c.globalAlpha=1}
@@ -1307,14 +1532,14 @@ function effects(){
     const y=p.y-f*(reduced?18:59);
     // Let the orb pass through an old score label without losing its face.
     const gap=Math.max(Math.abs(orb.x-p.x)-(p.wide?92:45),Math.abs(orb.y-y)-18);
-    c.globalAlpha=Math.min(1,(1-f)*3,clamp((gap-stages[cycle].hurt+8)/17,0,1));
+    c.globalAlpha=Math.min(1,(1-f)*3,clamp((gap-hurtRadius()+8)/17,0,1));
     if(c.globalAlpha>0)text(p.str,p.x,y,p.wide?28:33,p.color,7,p.wide?204:120);
   }
   c.globalAlpha=1;
   if(combo>1&&t-catchTime<950){
-    const r=stages[cycle].size+44,y=orb.y<H-r-39?orb.y+r:orb.y-r;
+    const r=pickupRadius()+20,y=orb.y<H-r-39?orb.y+r:orb.y-r;
     c.globalAlpha=clamp((950-t+catchTime)/220,0,1);
-    text(combo+' COMBO',clamp(orb.x,98,622),y,24,gold,6,164);
+    text(combo+'  ×'+factor(),clamp(orb.x,98,622),y,24,gold,6,164);
     c.globalAlpha=1;
   }
 }
@@ -1344,6 +1569,7 @@ function arena(){
   }
   c.globalAlpha=1;
   cornerArt();
+  drawLinks();
   if(phase)drawWave();
   const focus=targetForDisplay();
   if(focus)linkTarget(focus);
@@ -1375,6 +1601,7 @@ function arena(){
 function paused(){
   c.fillStyle='#0b092be8';c.fillRect(0,0,W,H);
   const y=H/2;
+  control(561,'sound');
   text('PAUSED',360,y-161,85,white,12);
   text('CYCLE '+(cycle+1)+' / 8    ·    '+stages[cycle].name,360,y-65,29,sky);
   if(sweeping()){
@@ -1385,13 +1612,24 @@ function paused(){
     text(names[cycle%2]+' SAFE',402,y+30,35,hues[cycle%2]);
   }
   if(cycle>=2){spike(183,y+101,22);text('SPIKES ALWAYS HURT',400,y+104,28,'#ffbd67')}
-  text('Lift at zero to catch a nearby ×',360,y+158,29,white);
-  text('Tap to resume',360,y+213,42,gold);
+  text('Avoid solid ×  ·  Cross mint dashes',360,y+162,29,cutColor,0,624);
+  text('Lift near × at 0 to bank mass',360,y+211,29,gold);
+  text('1 SAFE per second  ·  Light 5 for +900',360,y+260,28,'#d5bdff',0,630);
+  text('Missed beats stay empty. No HP cost.',360,y+301,24,'#ccc6f6');
+  text('Tap to resume',360,y+387,42,gold);
+  text('A   ·   40%   /   3 cuts   /   3 catches   /   16 banked   /   3 goals',360,y+480,23,'#c2baff',0,661);
+  text('S   ·   55%   /   6 cuts   /   5 catches   /   35 banked   /   6 goals',360,y+518,23,'#c2baff',0,661);
 }
 function frame(now){
   // Sampling performance.now keeps pointerdown, visibility and RAF on the same clock.
   now=performance.now();
-  if(state==='play')advance(now,true);
+  if(state==='play'){
+    if(samples){
+      if(sampleAt&&now>sampleAt&&now-sampleAt<=1000)samples.push(now-sampleAt);
+      sampleAt=now;
+    }
+    advance(now,true);
+  }
   const confetti=state==='result'&&won&&!reduced&&now-endTime<1400;
   if(!dirty&&!confetti&&state!=='play'&&(state!=='home'||reduced||now-homeTime<1000/32)){
     requestAnimationFrame(frame);return;
@@ -1400,6 +1638,10 @@ function frame(now){
   if(state==='home'){homeTime=now;home(now)}
   else if(state==='result'){resultArt(260+extra*.26);celebrate(now-endTime)}
   else{arena();if(state==='paused')paused()}
+  if(readout&&(state==='paused'||state==='result')){
+    box(77,113,566,46,19,ink,'#b7afff',2);
+    text(readout,360,138,24,white,0,542);
+  }
   requestAnimationFrame(frame);
 }
 function coords(e){
@@ -1417,7 +1659,11 @@ canvas.addEventListener('pointerdown',e=>{
   if(e.button!==0||drag||!e.isPrimary)return;
   unlock();
   const {x,y}=coords(e);
-  if(state==='paused'){resume();return}
+  if(state==='paused'){
+    if(Math.hypot(x-561,y-60)<46){toggleSound();buildHud()}else resume();
+    return;
+  }
+  if(state==='result'&&performance.now()-endTime<500)return;
   if(Math.hypot(x-(state==='play'?561:654),y-60)<46){
     toggleSound();if(state==='play')buildHud();else buildArt();return;
   }
